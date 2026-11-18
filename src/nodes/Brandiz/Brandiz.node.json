@@ -1,0 +1,10 @@
+{
+  "node": "n8n-nodes-brandiz.brandiz",
+  "nodeVersion": "1.0",
+  "codexVersion": "1.0",
+  "categories": ["Marketing"],
+  "resources": {
+    "credentialDocumentation": [{ "url": "https://www.brandiz.io/agents/n8n" }],
+    "primaryDocumentation": [{ "url": "https://www.brandiz.io/developers" }]
+  }
+}

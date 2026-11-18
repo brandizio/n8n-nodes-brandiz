@@ -1,0 +1,171 @@
+import { execFileSync } from "node:child_process";
+import { existsSync, readdirSync, readFileSync, rmSync, statSync } from "node:fs";
+import { createRequire } from "node:module";
+import path from "node:path";
+import { fileURLToPath } from "node:url";
+import { afterAll, beforeAll, describe, expect, it } from "vitest";
+import {
+  CAPTIONS,
+  CAROUSEL_RECIPES,
+  LOOKS,
+  MUSIC,
+  POSTER_RECIPES,
+  REEL_RECIPES,
+  VOICES,
+} from "../src/nodes/Brandiz/description";
+import { VERSION } from "../src/nodes/Brandiz/transport";
+
+/**
+ * The package as n8n installs it: package.json's `n8n` field, a CommonJS build that loads with
+ * plain `require` and needs nothing outside itself (no `n8n-workflow` at run time, no other
+ * package), the icon and codex beside the node, and the lists kept in step with Brandiz.io.
+ */
+
+const root = path.join(path.dirname(fileURLToPath(import.meta.url)), "..");
+const pkg = JSON.parse(readFileSync(path.join(root, "package.json"), "utf8")) as {
+  name: string;
+  version: string;
+  license: string;
+  private?: boolean;
+  keywords: string[];
+  files: string[];
+  dependencies?: object;
+  peerDependencies: Record<string, string>;
+  peerDependenciesMeta: Record<string, { optional: boolean }>;
+  n8n: { n8nNodesApiVersion: number; credentials: string[]; nodes: string[] };
+};
+const out = path.join(root, "test", ".scratch-build");
+const filesIn = (dir: string): string[] =>
+  readdirSync(dir).flatMap((n) => {
+    const full = path.join(dir, n);
+    return statSync(full).isDirectory() ? filesIn(full) : [full];
+  });
+
+describe("package.json", () => {
+  it("is a public n8n community package with no dependencies", () => {
+    expect(pkg).toMatchObject({
+      name: "n8n-nodes-brandiz",
+      version: "0.1.1",
+      repository: { type: "git", url: "git+https://github.com/brandizio/n8n-nodes-brandiz.git" },
+      license: "MIT",
+      files: ["dist"],
+    });
+    expect(pkg.private).toBeUndefined();
+    expect(pkg.keywords).toContain("n8n-community-node-package");
+    expect(pkg.dependencies).toBeUndefined();
+    expect(pkg.peerDependencies).toEqual({ "n8n-workflow": "*" });
+    expect(pkg.peerDependenciesMeta["n8n-workflow"]?.optional).toBe(true);
+    expect(pkg.n8n).toEqual({
+      n8nNodesApiVersion: 1,
+      credentials: ["dist/credentials/BrandizApi.credentials.js"],
+      nodes: ["dist/nodes/Brandiz/Brandiz.node.js"],
+    });
+    expect(VERSION).toBe(pkg.version);
+  });
+
+  it("imports n8n's types only as types in the source", () => {
+    const src = filesIn(path.join(root, "src")).filter((f) => f.endsWith(".ts"));
+    for (const file of src) {
+      const text = readFileSync(file, "utf8");
+      expect(text, file).not.toMatch(/from\s+["']n8n-workflow["']/);
+      for (const m of text.matchAll(/^import\s+(?!type\b)[^;]*?from\s+["']([^"']+)["']/gms))
+        expect(m[1], `${file} imports ${m[1]}`).toMatch(/^\.\.?\//);
+      for (const m of text.matchAll(
+        /^import\s+(?!type\b)[^;]*?from\s+["']([^"']*n8n-types)["']/gms,
+      ))
+        throw new Error(`${file} imports ${m[1]} for more than its types`);
+    }
+  });
+});
+
+describe("the build", () => {
+  beforeAll(() => {
+    execFileSync(process.execPath, [path.join(root, "scripts", "build.mjs"), "--out", out], {
+      cwd: root,
+      stdio: "pipe",
+    });
+  }, 60_000);
+  afterAll(() => rmSync(out, { recursive: true, force: true }));
+
+  const built = (p: string) => path.join(out, p.replace(/^dist\//, ""));
+
+  it("puts the node, the credential, the icon and the codex where package.json says", () => {
+    for (const p of [...pkg.n8n.nodes, ...pkg.n8n.credentials])
+      expect(existsSync(built(p)), p).toBe(true);
+    expect(existsSync(path.join(out, "nodes/Brandiz/brandiz.svg"))).toBe(true);
+    const codex = JSON.parse(
+      readFileSync(path.join(out, "nodes/Brandiz/Brandiz.node.json"), "utf8"),
+    );
+    expect(codex.node).toBe("n8n-nodes-brandiz.brandiz");
+  });
+
+  it("requires nothing outside itself, so n8n loads it with no dependencies", () => {
+    for (const file of filesIn(out).filter((f) => f.endsWith(".js"))) {
+      const text = readFileSync(file, "utf8");
+      expect(text, file).not.toMatch(/require\(\s*["']n8n-workflow/);
+      for (const m of text.matchAll(/require\(\s*["']([^"']+)["']\s*\)/g))
+        expect(m[1], `${file} requires ${m[1]}`).toMatch(/^\.\.?\/(?!.*n8n-types)/);
+      expect(text, file).not.toMatch(/\bimport\s*\(|^import\s|^export\s/m);
+      // n8n's checks for verified nodes: no environment variables, no files read or written.
+      expect(text, file).not.toMatch(/process\.env|readFileSync|writeFileSync|\bfs\./);
+    }
+  });
+
+  it("loads with plain require, as n8n loads it", () => {
+    const load = createRequire(path.join(out, "index.js"));
+    const { Brandiz } = load(built(pkg.n8n.nodes[0]!)) as {
+      Brandiz: new () => { description: { name: string } };
+    };
+    const { BrandizApi } = load(built(pkg.n8n.credentials[0]!)) as {
+      BrandizApi: new () => { name: string };
+    };
+    expect(new Brandiz().description.name).toBe("brandiz");
+    expect(new BrandizApi().name).toBe("brandizApi");
+  });
+});
+
+/**
+ * The lists in the node follow Brandiz.io's own: a recipe, look, voice, music feel or caption
+ * style added or renamed in the app shows up here as a failing test. (Skipped outside the
+ * monorepo, where the app isn't beside the package.)
+ */
+const web = path.join(root, "..", "..", "apps", "web", "lib");
+describe.skipIf(!existsSync(web))("in step with Brandiz.io", () => {
+  const read = (f: string) => readFileSync(path.join(web, f), "utf8");
+  const values = (list: { value: unknown }[]) => list.map((o) => String(o.value)).sort();
+  const between = (text: string, from: string, to: string) => {
+    const a = text.indexOf(from);
+    const b = text.indexOf(to, a + from.length);
+    expect(a, from).toBeGreaterThanOrEqual(0);
+    return text.slice(a, b < 0 ? undefined : b);
+  };
+  /** A list's entries, after its type annotation. */
+  const list = (text: string, name: string) => {
+    const block = between(text, `export const ${name}`, "];");
+    return block.slice(block.indexOf("= ["));
+  };
+  const quoted = (text: string, key: string) =>
+    [...text.matchAll(new RegExp(`${key}:\\s*"([^"]*)"`, "g"))].map((m) => m[1]!);
+
+  it("has the app's recipes for each kind", () => {
+    const kinds = read("post-kinds.ts");
+    const recipes = (from: string, to: string) => quoted(between(kinds, from, to), "recipe").sort();
+    expect(values(POSTER_RECIPES)).toEqual(recipes('id: "still"', 'id: "carousel"'));
+    expect(values(CAROUSEL_RECIPES)).toEqual(recipes('id: "carousel"', 'id: "short_video"'));
+    expect(values(REEL_RECIPES)).toEqual(recipes('id: "short_video"', 'id: "text"'));
+  });
+
+  it("has the app's looks, voices, music feels and caption styles", () => {
+    const looks = read("look-options.ts");
+    const lookIds = quoted(list(looks, "LOOK_CHOICES"), "id").filter((id) => id !== "auto");
+    expect(values(LOOKS)).toEqual(lookIds.sort());
+    const voiceIds = quoted(list(looks, "VOICE_CHOICES"), "id").map((id) => id || "none");
+    expect(values(VOICES)).toEqual(voiceIds.sort());
+
+    const recipes = read("reel-recipes.ts");
+    const strings = (from: string) =>
+      [...between(recipes, from, "]").matchAll(/"([^"]+)"/g)].map((m) => m[1]!).sort();
+    expect(values(MUSIC)).toEqual(strings("export const MUSIC_FEELS"));
+    expect(values(CAPTIONS)).toEqual(strings("export const REEL_CAPTIONS"));
+  });
+});

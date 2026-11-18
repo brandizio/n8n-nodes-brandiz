@@ -1,0 +1,62 @@
+{
+  "name": "n8n-nodes-brandiz",
+  "version": "0.1.1",
+  "description": "Brandiz.io for n8n: add posts, have the studio design posters and make reels from the business's own website, upload pictures and video, and schedule them, as a step or as a tool for n8n's AI Agent.",
+  "license": "MIT",
+  "homepage": "https://www.brandiz.io/agents/n8n",
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/brandizio/n8n-nodes-brandiz.git"
+  },
+  "bugs": {
+    "url": "https://github.com/brandizio/n8n-nodes-brandiz/issues"
+  },
+  "author": {
+    "name": "Brandiz.io",
+    "url": "https://www.brandiz.io"
+  },
+  "keywords": [
+    "n8n-community-node-package",
+    "n8n",
+    "brandiz",
+    "social media",
+    "instagram",
+    "posters",
+    "reels",
+    "ai agent"
+  ],
+  "engines": {
+    "node": ">=20"
+  },
+  "files": [
+    "dist"
+  ],
+  "scripts": {
+    "build": "node scripts/build.mjs",
+    "typecheck": "tsc --noEmit",
+    "test": "vitest run",
+    "prepublishOnly": "npm run build"
+  },
+  "n8n": {
+    "n8nNodesApiVersion": 1,
+    "credentials": [
+      "dist/credentials/BrandizApi.credentials.js"
+    ],
+    "nodes": [
+      "dist/nodes/Brandiz/Brandiz.node.js"
+    ]
+  },
+  "peerDependencies": {
+    "n8n-workflow": "*"
+  },
+  "peerDependenciesMeta": {
+    "n8n-workflow": {
+      "optional": true
+    }
+  },
+  "devDependencies": {
+    "@types/node": "^24.0.0",
+    "typescript": "~6.0.3",
+    "vitest": "^5.0.2"
+  }
+}
