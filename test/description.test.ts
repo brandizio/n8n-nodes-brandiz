@@ -80,7 +80,7 @@ describe("the node", () => {
     expect(node.description.subtitle).toContain('$parameter["operation"]');
   });
 
-  it("has the resources of §147.6 and What's Working (§154), singular and sorted", () => {
+  it("has the resources of §147.6, What's Working (§154) and Settings (§178), singular and sorted", () => {
     expect(resources).toEqual([
       "business",
       "calendar",
@@ -90,6 +90,7 @@ describe("the node", () => {
       "package",
       "post",
       "results",
+      "settings",
       "working",
     ]);
     expect(resourceParam.noDataExpression).toBe(true);
@@ -98,7 +99,7 @@ describe("the node", () => {
   it("has a handler for every operation, and an operation for every handler", () => {
     const listed = resources.flatMap((r) => operationsOf(r).map((o) => `${r}:${String(o.value)}`));
     expect(listed.sort()).toEqual(Object.keys(OPERATIONS).sort());
-    expect(listed).toHaveLength(23);
+    expect(listed).toHaveLength(26);
   });
 
   it("gives every operation an action and a description, as n8n words them", () => {

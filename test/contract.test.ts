@@ -73,6 +73,12 @@ const RUNS: { params: Record<string, unknown>; binary?: Record<string, typeof sm
     params: post("createOwn", { caption: "c", mediaSource: "binary", binaryPropertyName: "s" }),
     binary: { s: small },
   },
+  {
+    params: post("ask", {
+      about: "Our winter menu starts this Friday",
+      additionalFields: { photoIds: "uploads/ws/a.jpg" },
+    }),
+  },
   { params: post("get") },
   { params: post("getMany") },
   { params: post("getStatus") },
@@ -84,6 +90,8 @@ const RUNS: { params: Record<string, unknown>; binary?: Record<string, typeof sm
   { params: post("askForChanges", { note: "Brighter." }) },
   { params: post("disapprove", { decisionOptions: { version: 1, reason: "No." } }) },
   { params: post("update", { updateFields: { title: "New" } }) },
+  { params: { resource: "settings", operation: "get", guide: true } },
+  { params: { resource: "settings", operation: "update", changes: '{"voice":"expert"}' } },
   { params: { resource: "working", operation: "getMany" } },
   {
     params: {
@@ -98,7 +106,7 @@ const RUNS: { params: Record<string, unknown>; binary?: Record<string, typeof sm
 const routeOf = (c: Call) =>
   `${c.method} ${c.path
     .replace(/^\/api\/v1/, "")
-    .replace(/^\/posts\/(?!own$)[^/]+/, "/posts/{id}")
+    .replace(/^\/posts\/(?!(?:own|ask)$)[^/]+/, "/posts/{id}")
     .replace(/^\/working\/[^/]+(?=\/version$)/, "/working/{id}")}`;
 
 describe.skipIf(!existsSync(api))("the API's routes", () => {

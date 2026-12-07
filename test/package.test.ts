@@ -45,7 +45,7 @@ describe("package.json", () => {
   it("is a public n8n community package with no dependencies", () => {
     expect(pkg).toMatchObject({
       name: "n8n-nodes-brandiz",
-      version: "0.1.1",
+      version: "0.2.0",
       repository: { type: "git", url: "git+https://github.com/brandizio/n8n-nodes-brandiz.git" },
       license: "MIT",
       files: ["dist"],

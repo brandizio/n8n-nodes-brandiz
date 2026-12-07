@@ -64,6 +64,11 @@ describe.skipIf(!guard)("the claims guard", () => {
         "the last 30 days",
         "120 requests a minute",
         "1 to 10 pictures",
+        // §235: what POST /posts/ask takes (`TeamAsk` in apps/web/lib/agent/api.ts).
+        "up to 600 characters",
+        "up to 80 characters",
+        "up to 160 characters",
+        "0.2.0",
         "0.1.1",
         "0.1.0",
       ],

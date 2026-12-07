@@ -10,7 +10,7 @@ import type {
 /** The credential this node signs in with. */
 export const CREDENTIAL = "brandizApi";
 /** Sent as the user agent, so Brandiz.io can tell n8n's calls apart. Kept equal to package.json. */
-export const VERSION = "0.1.1";
+export const VERSION = "0.2.0";
 const USER_AGENT = `n8n-nodes-brandiz/${VERSION}`;
 /** Files up to this size go through Brandiz.io's server; bigger ones straight to storage. */
 export const THROUGH_SERVER = 4 * 1024 * 1024;
@@ -340,4 +340,39 @@ export function isoTime(value: unknown, timeZone: string, field = "Time"): strin
   const ms = Date.parse(text);
   if (Number.isNaN(ms)) throw bad();
   return new Date(ms).toISOString();
+}
+
+/**
+ * A day as YYYY-MM-DD (§235). A date stays as it is and the date picker's wall time keeps its own
+ * day; a time with a zone (or a Date, or Luxon's DateTime) is the day it falls on in the
+ * workflow's time zone.
+ */
+export function isoDay(value: unknown, timeZone: string, field = "Day"): string {
+  const bad = () =>
+    new BrandizError(`'${field}' isn't a date`, {
+      description: "Pick a day, or give one such as 2026-12-12.",
+    });
+  const text = typeof value === "string" ? value.trim() : "";
+  const own = /^(\d{4}-\d{2}-\d{2})(?:[T ]\d{2}:\d{2}(?::\d{2}(?:\.\d+)?)?)?$/.exec(text)?.[1];
+  if (own) {
+    const day = new Date(`${own}T00:00:00.000Z`);
+    if (Number.isNaN(day.getTime()) || day.toISOString().slice(0, 10) !== own) throw bad();
+    return own;
+  }
+  let at: string;
+  try {
+    at = isoTime(value, timeZone, field);
+  } catch {
+    throw bad();
+  }
+  const zone = validZone(timeZone) ? timeZone : "UTC";
+  const parts: Record<string, string> = {};
+  const format = new Intl.DateTimeFormat("en-US", {
+    timeZone: zone,
+    year: "numeric",
+    month: "2-digit",
+    day: "2-digit",
+  });
+  for (const p of format.formatToParts(new Date(at))) parts[p.type] = p.value;
+  return `${parts.year}-${parts.month}-${parts.day}`;
 }

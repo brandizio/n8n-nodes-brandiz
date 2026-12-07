@@ -142,6 +142,7 @@ const resource: INodeProperties = {
     { name: "Package", value: "package" },
     { name: "Post", value: "post" },
     { name: "Result", value: "results" },
+    { name: "Setting", value: "settings" },
     { name: "What's Working", value: "working" },
   ],
   default: "post",
@@ -257,6 +258,13 @@ const operations: INodeProperties[] = [
         description: "Send a post waiting for approval back with what should change",
       },
       {
+        name: "Ask the Team",
+        value: "ask",
+        action: "Ask the team for a post",
+        description:
+          "Say what a post should be about: the team writes it from the business's own facts and the designer makes it. Uses one post from the package.",
+      },
+      {
         name: "Create",
         value: "create",
         action: "Create post",
@@ -332,6 +340,26 @@ const operations: INodeProperties[] = [
         value: "get",
         action: "Get results",
         description: "Retrieve how the business's posts did in the last 30 days",
+      },
+    ],
+    "get",
+  ),
+  operation(
+    "settings",
+    [
+      {
+        name: "Get",
+        value: "get",
+        action: "Get settings",
+        description:
+          "Retrieve every setting the team follows: positioning, look, taste samples, colours, fonts, rules, voice, the creative profile and more",
+      },
+      {
+        name: "Update",
+        value: "update",
+        action: "Update settings",
+        description:
+          "Change any settings so every post the team makes from now on follows them: send only the parts to change",
       },
     ],
     "get",
@@ -584,6 +612,79 @@ const createFields: INodeProperties[] = [
         type: "string",
         default: "",
         description: "One short line to the owner on why this post",
+      },
+    ],
+  },
+];
+
+// ── Ask the Team (§235): the team writes and designs a post about what it's told ─────────────
+
+const askFields: INodeProperties[] = [
+  {
+    displayName:
+      "The team writes the post in the business's voice from its own facts, and the designer makes it in a few minutes. It uses one post from the package and waits for the owner's Approve in Brandiz.io, like every post the team makes.",
+    name: "askNotice",
+    type: "notice",
+    default: "",
+    displayOptions: show("post", ["ask"]),
+  },
+  {
+    displayName: "About",
+    name: "about",
+    type: "string",
+    typeOptions: { rows: 4 },
+    required: true,
+    default: "",
+    placeholder: "e.g. Our winter menu starts this Friday",
+    displayOptions: show("post", ["ask"]),
+    description:
+      "What the post is about, in a few lines: an offer, news, a product or a blog post (up to 600 characters)",
+  },
+  {
+    displayName: "Additional Fields",
+    name: "additionalFields",
+    type: "collection",
+    placeholder: "Add Field",
+    default: {},
+    displayOptions: show("post", ["ask"]),
+    options: [
+      {
+        displayName: "Carousel",
+        name: "carousel",
+        type: "boolean",
+        default: false,
+        description:
+          "Whether the team makes a carousel of slides people swipe instead of one poster",
+      },
+      {
+        displayName: "Day",
+        name: "day",
+        type: "dateTime",
+        default: "",
+        description:
+          "The day the post is for. Left out, it takes the next free posting time once approved.",
+      },
+      {
+        displayName: "Headline",
+        name: "headline",
+        type: "string",
+        default: "",
+        description: "Words the poster must say, set as typed (up to 80 characters)",
+      },
+      {
+        displayName: "Line",
+        name: "line",
+        type: "string",
+        default: "",
+        description: "A line under the headline, set as typed (up to 160 characters)",
+      },
+      {
+        displayName: "Photo IDs",
+        name: "photoIds",
+        type: "string",
+        default: "",
+        description:
+          "Up to 3 of the business's own photos for a poster, as IDs from Media → Upload, comma-separated",
       },
     ],
   },
@@ -976,10 +1077,32 @@ const calendarFields: INodeProperties[] = [
   },
 ];
 
+const settingsFields: INodeProperties[] = [
+  {
+    displayName: "Include Guide",
+    name: "guide",
+    type: "boolean",
+    default: false,
+    displayOptions: show("settings", ["get"]),
+    description: "Whether to also return the creative profile's whole shape (its JSON schema)",
+  },
+  {
+    displayName: "Changes (JSON)",
+    name: "changes",
+    type: "json",
+    default: '{\n  "look": { "notes": "More white space; no gradients" }\n}',
+    required: true,
+    displayOptions: show("settings", ["update"]),
+    description:
+      "Only the parts to change, such as look, taste_samples, brief, colours, fonts, team, rules, voice, language, profile or posting_days. Get settings with Include Guide for every part and value.",
+  },
+];
+
 export const properties: INodeProperties[] = [
   resource,
   ...operations,
   postId,
+  ...askFields,
   ...createFields,
   ...createOwnFields,
   ...getManyFields,
@@ -990,4 +1113,5 @@ export const properties: INodeProperties[] = [
   ...mediaFields,
   ...calendarFields,
   ...workingFields,
+  ...settingsFields,
 ];

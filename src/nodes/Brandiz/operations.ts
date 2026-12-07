@@ -13,6 +13,7 @@ import {
   dispositionName,
   fileNameOf,
   fullResponse,
+  isoDay,
   isoTime,
   multipartFile,
   objectOf,
@@ -226,6 +227,27 @@ function mediaIdOf(raw: string): string {
 // ── Operations ─────────────────────────────────────────────────────────────────────────────
 
 const post: Record<string, Run> = {
+  /**
+   * "Make a post about this" (§235): the team writes the post from the business's own facts and
+   * the designer makes it, from one post of the package; it waits for approval like every post
+   * the team makes.
+   */
+  async ask(ctx, i) {
+    const body: IDataObject = { about: needText(ctx, "about", "About", i) };
+    const extra = objectParam(ctx, "additionalFields", i);
+    if (extra.carousel === true) body.carousel = true;
+    for (const k of ["headline", "line"]) {
+      const v = String(extra[k] ?? "").trim();
+      if (v) body[k] = v;
+    }
+    const photos = listOf(String(extra.photoIds ?? ""));
+    if (photos.length) body.photos = photos;
+    if (extra.day !== undefined && String(extra.day).trim())
+      body.day = isoDay(extra.day, ctx.getTimezone());
+    const answer = await brandizApi(ctx, { method: "POST", path: "/posts/ask", body });
+    return postItem(answer.body);
+  },
+
   async create(ctx, i) {
     const kind = textParam(ctx, "kind", i) || "poster";
     if (!["poster", "carousel", "reel"].includes(kind))
@@ -446,8 +468,50 @@ const get =
   async (ctx) =>
     one((await brandizApi(ctx, { method: "GET", path })).body);
 
+/**
+ * Every setting the team follows (§178): read, or changed with a JSON object of only the parts to
+ * change (Brandiz.io checks each part and says which it saved and which it didn't, and why).
+ */
+const settings: Record<string, Run> = {
+  async get(ctx, i) {
+    const guide = ctx.getNodeParameter("guide", i, false) === true;
+    return one(
+      (
+        await brandizApi(ctx, {
+          method: "GET",
+          path: "/settings",
+          ...(guide ? { qs: { guide: "1" } } : {}),
+        })
+      ).body,
+    );
+  },
+  async update(ctx, i) {
+    const raw = ctx.getNodeParameter("changes", i, "{}");
+    let body: unknown = raw;
+    if (typeof raw === "string") {
+      try {
+        body = JSON.parse(raw || "{}");
+      } catch {
+        throw new BrandizError("'Changes' isn't valid JSON", {
+          description:
+            'Give the parts to change as JSON, e.g. {"look": {"notes": "More white space"}}.',
+        });
+      }
+    }
+    if (!body || typeof body !== "object" || Array.isArray(body) || !Object.keys(body).length)
+      throw new BrandizError("'Changes' is empty", {
+        description: "Give at least one part to change, as a JSON object.",
+      });
+    return one(
+      (await brandizApi(ctx, { method: "PATCH", path: "/settings", body: body as IDataObject }))
+        .body,
+    );
+  },
+};
+
 /** Every operation, by `resource:operation`. */
 export const OPERATIONS: Record<string, Run> = {
+  ...Object.fromEntries(Object.entries(settings).map(([k, run]) => [`settings:${k}`, run])),
   ...Object.fromEntries(Object.entries(post).map(([k, run]) => [`post:${k}`, run])),
   ...Object.fromEntries(Object.entries(media).map(([k, run]) => [`media:${k}`, run])),
   ...Object.fromEntries(Object.entries(working).map(([k, run]) => [`working:${k}`, run])),

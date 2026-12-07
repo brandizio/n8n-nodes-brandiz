@@ -49,7 +49,7 @@ describe("reads", () => {
       returnFullResponse: true,
       ignoreHttpStatusErrors: true,
     });
-    expect(calls[0]!.options.headers?.["user-agent"]).toBe("n8n-nodes-brandiz/0.1.1");
+    expect(calls[0]!.options.headers?.["user-agent"]).toBe("n8n-nodes-brandiz/0.2.0");
     expect(out).toEqual([{ json: business, pairedItem: { item: 0 } }]);
   });
 
@@ -124,6 +124,36 @@ describe("reads", () => {
     });
     expect(res.calls[0]!.options.qs).toBeUndefined();
     expect(res.out[0]!.json).toEqual(results);
+  });
+
+  it("reads every setting, with the guide when asked, and changes only the parts given (§178)", async () => {
+    const got = await run({
+      params: [
+        { resource: "settings", operation: "get" },
+        { resource: "settings", operation: "get", guide: true },
+      ],
+      routes: { "GET /api/v1/settings": { body: { look: { notes: "" } } } },
+    });
+    expect(got.calls.map((c) => c.options.qs)).toEqual([undefined, { guide: "1" }]);
+    expect(got.out[0]!.json).toEqual({ look: { notes: "" } });
+
+    const answer = { changed: [{ part: "look", said: "Saved." }], refused: [], settings: {} };
+    const changed = await run({
+      params: {
+        resource: "settings",
+        operation: "update",
+        changes: '{"look": {"notes": "More white space"}}',
+      },
+      routes: { "PATCH /api/v1/settings": { body: answer } },
+    });
+    expect(changed.calls[0]!.options.method).toBe("PATCH");
+    expect(bodyOf(changed.calls[0]!)).toEqual({ look: { notes: "More white space" } });
+    expect(changed.out[0]!.json).toEqual(answer);
+
+    for (const changes of ["{not json", "{}", "[]"])
+      await expect(
+        run({ params: { resource: "settings", operation: "update", changes } }),
+      ).rejects.toThrow(/'Changes' (isn't valid JSON|is empty)/);
   });
 
   it("gets posts: one, many (filtered, at most 50) and a post's status", async () => {
@@ -468,6 +498,84 @@ describe("posts", () => {
     await expect(
       run({ params: { resource: "post", operation: "askForChanges", postId: "p_1", note: " " } }),
     ).rejects.toThrow("'Note' is empty");
+  });
+
+  it("asks the team for a post about what it's told, with its options (§235)", async () => {
+    const answer = {
+      post: { ...POST, state: "waiting_for_approval", made_by_studio: true },
+      designing: true,
+      message: "The team wrote it and the designer is making it now (a few minutes).",
+    };
+    const { calls, out } = await run({
+      params: [
+        { resource: "post", operation: "ask", about: "  Our winter menu starts this Friday " },
+        {
+          resource: "post",
+          operation: "ask",
+          about: "Five things to know before you buy honey",
+          // The date picker's wall time: its own day.
+          additionalFields: { carousel: true, day: "2026-12-12T00:00:00" },
+        },
+        {
+          resource: "post",
+          operation: "ask",
+          about: "Our new raw honey jar",
+          additionalFields: {
+            headline: "Raw honey, new jar ",
+            line: "From the hills",
+            photoIds: "uploads/ws/a.jpg, uploads/ws/b.jpg,",
+            // A time with a zone, from an expression: the day it is in the workflow's zone.
+            day: "2026-12-11T20:00:00.000Z",
+          },
+        },
+      ],
+      timezone: "Asia/Karachi",
+      routes: { "POST /api/v1/posts/ask": { status: 202, body: answer } },
+    });
+    expect(calls.map((c) => `${c.method} ${c.url}`)).toEqual(
+      Array.from({ length: 3 }, () => `POST ${API}/posts/ask`),
+    );
+    expect(calls.map(bodyOf)).toEqual([
+      { about: "Our winter menu starts this Friday" },
+      { about: "Five things to know before you buy honey", carousel: true, day: "2026-12-12" },
+      {
+        about: "Our new raw honey jar",
+        headline: "Raw honey, new jar",
+        line: "From the hills",
+        photos: ["uploads/ws/a.jpg", "uploads/ws/b.jpg"],
+        day: "2026-12-12",
+      },
+    ]);
+    expect(out).toHaveLength(3);
+    expect(out[0]!.json).toMatchObject({
+      id: "p_1",
+      state: "waiting_for_approval",
+      designing: true,
+      message: answer.message,
+    });
+  });
+
+  it("refuses an empty About, or a day that isn't one, before calling (§235)", async () => {
+    for (const [params, said] of [
+      [{ resource: "post", operation: "ask", about: "  " }, "'About' is empty"],
+      [
+        { resource: "post", operation: "ask", about: "Menu", additionalFields: { day: "Friday" } },
+        "'Day' isn't a date",
+      ],
+      [
+        {
+          resource: "post",
+          operation: "ask",
+          about: "Menu",
+          additionalFields: { day: "2026-02-30" },
+        },
+        "'Day' isn't a date",
+      ],
+    ] as const) {
+      const fake = fakeContext({ params });
+      await expect(new Brandiz().execute.call(fake.ctx)).rejects.toThrow(said);
+      expect(fake.calls).toHaveLength(0);
+    }
   });
 
   it("posts the owner's own files by media ID", async () => {

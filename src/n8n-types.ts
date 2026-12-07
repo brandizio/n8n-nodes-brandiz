@@ -133,6 +133,7 @@ export type NodePropertyTypes =
   | "collection"
   | "dateTime"
   | "fixedCollection"
+  | "json"
   | "multiOptions"
   | "notice"
   | "number"
