@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
-import { Brandiz } from "../src/nodes/Brandiz/Brandiz.node";
-import { BrandizError, THROUGH_SERVER } from "../src/nodes/Brandiz/transport";
+import { Brandiz } from "../nodes/Brandiz/Brandiz.node";
+import { BrandizError, THROUGH_SERVER } from "../nodes/Brandiz/transport";
 import { bodyOf, fakeContext, SECRET_KEY, type FakeOptions } from "./fake";
 
 /**
@@ -49,7 +49,7 @@ describe("reads", () => {
       returnFullResponse: true,
       ignoreHttpStatusErrors: true,
     });
-    expect(calls[0]!.options.headers?.["user-agent"]).toBe("n8n-nodes-brandiz/0.2.1");
+    expect(calls[0]!.options.headers?.["user-agent"]).toBe("n8n-nodes-brandiz/0.2.2");
     expect(out).toEqual([{ json: business, pairedItem: { item: 0 } }]);
   });
 

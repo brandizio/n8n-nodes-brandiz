@@ -12,8 +12,8 @@ import {
   POSTER_RECIPES,
   REEL_RECIPES,
   VOICES,
-} from "../src/nodes/Brandiz/description";
-import { VERSION } from "../src/nodes/Brandiz/transport";
+} from "../nodes/Brandiz/description";
+import { VERSION } from "../nodes/Brandiz/transport";
 
 /**
  * The package as n8n installs it: package.json's `n8n` field, a CommonJS build that loads with
@@ -41,12 +41,18 @@ const filesIn = (dir: string): string[] =>
     const full = path.join(dir, n);
     return statSync(full).isDirectory() ? filesIn(full) : [full];
   });
+/** Every source file the build compiles: n8n's own layout, the shared types beside it. */
+const sources = () => [
+  ...filesIn(path.join(root, "credentials")),
+  ...filesIn(path.join(root, "nodes")),
+  path.join(root, "n8n-types.ts"),
+];
 
 describe("package.json", () => {
   it("is a public n8n community package with no dependencies", () => {
     expect(pkg).toMatchObject({
       name: "n8n-nodes-brandiz",
-      version: "0.2.1",
+      version: "0.2.2",
       repository: { type: "git", url: "git+https://github.com/brandizio/n8n-nodes-brandiz.git" },
       license: "MIT",
       files: ["dist"],
@@ -67,8 +73,18 @@ describe("package.json", () => {
     expect(pkg.author.email).toMatch(/^[^@\s]+@[^@\s]+\.[a-z]{2,}$/);
   });
 
+  it("keeps each node's and credential's source where n8n's verification looks for it", () => {
+    // n8n's creator portal maps dist/credentials/X.js to credentials/X.ts at the repo's root: it
+    // refused 0.2.1 ("Can't find credential file in repo"), whose sources were under src/.
+    for (const built of [...pkg.n8n.credentials, ...pkg.n8n.nodes]) {
+      const source = built.replace(/^dist\//, "").replace(/\.js$/, ".ts");
+      expect(existsSync(path.join(root, source)), source).toBe(true);
+    }
+  });
+
   it("imports n8n's types only as types in the source", () => {
-    const src = filesIn(path.join(root, "src")).filter((f) => f.endsWith(".ts"));
+    const src = sources().filter((f) => f.endsWith(".ts"));
+    expect(src.length).toBeGreaterThan(5);
     for (const file of src) {
       const text = readFileSync(file, "utf8");
       expect(text, file).not.toMatch(/from\s+["']n8n-workflow["']/);

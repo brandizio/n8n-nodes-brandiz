@@ -21,15 +21,17 @@ execFileSync(
   },
 );
 
-const src = path.join(root, "src");
+// The sources sit where n8n's verification looks for them: package.json's
+// dist/credentials/X.js is credentials/X.ts at the root, dist/nodes/… is nodes/….
+const SOURCES = ["credentials", "nodes"];
 const assets = (dir) =>
   readdirSync(dir).flatMap((name) => {
     const full = path.join(dir, name);
     if (statSync(full).isDirectory()) return assets(full);
     return /\.svg$|\.node\.json$/.test(name) ? [full] : [];
   });
-for (const file of assets(src)) {
-  const to = path.join(out, path.relative(src, file));
+for (const file of SOURCES.flatMap((dir) => assets(path.join(root, dir)))) {
+  const to = path.join(out, path.relative(root, file));
   mkdirSync(path.dirname(to), { recursive: true });
   cpSync(file, to);
 }

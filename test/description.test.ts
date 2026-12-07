@@ -1,12 +1,8 @@
 import { describe, expect, it } from "vitest";
-import { BrandizApi } from "../src/credentials/BrandizApi.credentials";
-import type {
-  INodeProperties,
-  INodePropertyCollection,
-  INodePropertyOptions,
-} from "../src/n8n-types";
-import { Brandiz } from "../src/nodes/Brandiz/Brandiz.node";
-import { OPERATIONS } from "../src/nodes/Brandiz/operations";
+import { BrandizApi } from "../credentials/BrandizApi.credentials";
+import type { INodeProperties, INodePropertyCollection, INodePropertyOptions } from "../n8n-types";
+import { Brandiz } from "../nodes/Brandiz/Brandiz.node";
+import { OPERATIONS } from "../nodes/Brandiz/operations";
 
 /**
  * The node's description is well formed: every operation has its handler and every parameter

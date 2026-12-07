@@ -2,8 +2,8 @@ import { existsSync, readFileSync } from "node:fs";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 import { describe, expect, it } from "vitest";
-import { Brandiz } from "../src/nodes/Brandiz/Brandiz.node";
-import { THROUGH_SERVER } from "../src/nodes/Brandiz/transport";
+import { Brandiz } from "../nodes/Brandiz/Brandiz.node";
+import { THROUGH_SERVER } from "../nodes/Brandiz/transport";
 import { fakeContext, type Call } from "./fake";
 
 /**

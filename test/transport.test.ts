@@ -5,7 +5,7 @@ import {
   fileNameOf,
   isoTime,
   multipartFile,
-} from "../src/nodes/Brandiz/transport";
+} from "../nodes/Brandiz/transport";
 
 /** The small pieces under the node: times, file names, the form body and the Base URL. */
 

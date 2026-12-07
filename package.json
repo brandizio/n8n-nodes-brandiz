@@ -1,6 +1,6 @@
 {
   "name": "n8n-nodes-brandiz",
-  "version": "0.2.1",
+  "version": "0.2.2",
   "description": "Brandiz.io for n8n: add posts, have the studio design posters and make reels from the business's own website, upload pictures and video, and schedule them, as a step or as a tool for n8n's AI Agent.",
   "license": "MIT",
   "homepage": "https://www.brandiz.io/agents/n8n",

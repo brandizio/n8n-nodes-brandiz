@@ -4,7 +4,7 @@ import type {
   IHttpRequestOptions,
   ILoadOptionsFunctions,
   INodeExecutionData,
-} from "../src/n8n-types";
+} from "../n8n-types";
 
 /**
  * A stand-in for the `this` n8n gives a node: its parameters, input items and binary files, and

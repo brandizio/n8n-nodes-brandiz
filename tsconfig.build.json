@@ -6,10 +6,10 @@
     "module": "commonjs",
     "verbatimModuleSyntax": false,
     "noEmit": false,
-    "rootDir": "src",
+    "rootDir": ".",
     "outDir": "dist",
     "declaration": false,
     "sourceMap": false
   },
-  "include": ["src"]
+  "include": ["credentials", "nodes", "n8n-types.ts"]
 }

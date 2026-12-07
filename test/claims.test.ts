@@ -2,9 +2,9 @@ import { readFileSync } from "node:fs";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 import { describe, expect, it } from "vitest";
-import { BrandizApi } from "../src/credentials/BrandizApi.credentials";
-import type { INodeProperties, INodePropertyOptions } from "../src/n8n-types";
-import { Brandiz } from "../src/nodes/Brandiz/Brandiz.node";
+import { BrandizApi } from "../credentials/BrandizApi.credentials";
+import type { INodeProperties, INodePropertyOptions } from "../n8n-types";
+import { Brandiz } from "../nodes/Brandiz/Brandiz.node";
 
 /**
  * Every word this package publishes (the README on npm, the node's labels and help in n8n,
@@ -68,6 +68,7 @@ describe.skipIf(!guard)("the claims guard", () => {
         "up to 600 characters",
         "up to 80 characters",
         "up to 160 characters",
+        "0.2.2",
         "0.2.1",
         "0.2.0",
         "0.1.1",
