@@ -49,7 +49,7 @@ describe("reads", () => {
       returnFullResponse: true,
       ignoreHttpStatusErrors: true,
     });
-    expect(calls[0]!.options.headers?.["user-agent"]).toBe("n8n-nodes-brandiz/0.2.0");
+    expect(calls[0]!.options.headers?.["user-agent"]).toBe("n8n-nodes-brandiz/0.2.1");
     expect(out).toEqual([{ json: business, pairedItem: { item: 0 } }]);
   });
 

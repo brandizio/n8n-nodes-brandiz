@@ -25,6 +25,7 @@ const root = path.join(path.dirname(fileURLToPath(import.meta.url)), "..");
 const pkg = JSON.parse(readFileSync(path.join(root, "package.json"), "utf8")) as {
   name: string;
   version: string;
+  author: { name: string; email?: string; url: string };
   license: string;
   private?: boolean;
   keywords: string[];
@@ -45,7 +46,7 @@ describe("package.json", () => {
   it("is a public n8n community package with no dependencies", () => {
     expect(pkg).toMatchObject({
       name: "n8n-nodes-brandiz",
-      version: "0.2.0",
+      version: "0.2.1",
       repository: { type: "git", url: "git+https://github.com/brandizio/n8n-nodes-brandiz.git" },
       license: "MIT",
       files: ["dist"],
@@ -61,6 +62,9 @@ describe("package.json", () => {
       nodes: ["dist/nodes/Brandiz/Brandiz.node.js"],
     });
     expect(VERSION).toBe(pkg.version);
+    // n8n's creator portal reads the author's email from npm: it refused 0.2.0, which had none.
+    expect(pkg.author).toMatchObject({ name: "Brandiz.io", url: "https://www.brandiz.io" });
+    expect(pkg.author.email).toMatch(/^[^@\s]+@[^@\s]+\.[a-z]{2,}$/);
   });
 
   it("imports n8n's types only as types in the source", () => {

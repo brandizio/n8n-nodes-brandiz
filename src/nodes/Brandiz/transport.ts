@@ -10,7 +10,7 @@ import type {
 /** The credential this node signs in with. */
 export const CREDENTIAL = "brandizApi";
 /** Sent as the user agent, so Brandiz.io can tell n8n's calls apart. Kept equal to package.json. */
-export const VERSION = "0.2.0";
+export const VERSION = "0.2.1";
 const USER_AGENT = `n8n-nodes-brandiz/${VERSION}`;
 /** Files up to this size go through Brandiz.io's server; bigger ones straight to storage. */
 export const THROUGH_SERVER = 4 * 1024 * 1024;

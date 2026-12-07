@@ -68,6 +68,7 @@ describe.skipIf(!guard)("the claims guard", () => {
         "up to 600 characters",
         "up to 80 characters",
         "up to 160 characters",
+        "0.2.1",
         "0.2.0",
         "0.1.1",
         "0.1.0",
