@@ -17,8 +17,8 @@ import { VERSION } from "../nodes/Brandiz/transport";
 
 /**
  * The package as n8n installs it: package.json's `n8n` field, a CommonJS build that loads with
- * plain `require` and needs nothing outside itself (no `n8n-workflow` at run time, no other
- * package), the icon and codex beside the node, and the lists kept in step with Brandiz.io.
+ * plain `require` and needs nothing but `n8n-workflow`, which n8n supplies (no other package),
+ * the icon and codex beside the node, and the lists kept in step with Brandiz.io.
  */
 
 const root = path.join(path.dirname(fileURLToPath(import.meta.url)), "..");
@@ -41,18 +41,17 @@ const filesIn = (dir: string): string[] =>
     const full = path.join(dir, n);
     return statSync(full).isDirectory() ? filesIn(full) : [full];
   });
-/** Every source file the build compiles: n8n's own layout, the shared types beside it. */
+/** Every source file the build compiles, in n8n's own layout. */
 const sources = () => [
   ...filesIn(path.join(root, "credentials")),
   ...filesIn(path.join(root, "nodes")),
-  path.join(root, "n8n-types.ts"),
 ];
 
 describe("package.json", () => {
   it("is a public n8n community package with no dependencies", () => {
     expect(pkg).toMatchObject({
       name: "n8n-nodes-brandiz",
-      version: "0.2.2",
+      version: "0.2.3",
       repository: { type: "git", url: "git+https://github.com/brandizio/n8n-nodes-brandiz.git" },
       license: "MIT",
       files: ["dist"],
@@ -60,6 +59,7 @@ describe("package.json", () => {
     expect(pkg.private).toBeUndefined();
     expect(pkg.keywords).toContain("n8n-community-node-package");
     expect(pkg.dependencies).toBeUndefined();
+    // n8n's scan wants exactly this peer; n8n supplies its own copy, so npm never adds one.
     expect(pkg.peerDependencies).toEqual({ "n8n-workflow": "*" });
     expect(pkg.peerDependenciesMeta["n8n-workflow"]?.optional).toBe(true);
     expect(pkg.n8n).toEqual({
@@ -82,18 +82,24 @@ describe("package.json", () => {
     }
   });
 
-  it("imports n8n's types only as types in the source", () => {
+  it("imports nothing but its own files and n8n-workflow in the source", () => {
     const src = sources().filter((f) => f.endsWith(".ts"));
-    expect(src.length).toBeGreaterThan(5);
+    expect(src.length).toBeGreaterThan(4);
     for (const file of src) {
       const text = readFileSync(file, "utf8");
-      expect(text, file).not.toMatch(/from\s+["']n8n-workflow["']/);
-      for (const m of text.matchAll(/^import\s+(?!type\b)[^;]*?from\s+["']([^"']+)["']/gms))
-        expect(m[1], `${file} imports ${m[1]}`).toMatch(/^\.\.?\//);
-      for (const m of text.matchAll(
-        /^import\s+(?!type\b)[^;]*?from\s+["']([^"']*n8n-types)["']/gms,
-      ))
-        throw new Error(`${file} imports ${m[1]} for more than its types`);
+      for (const m of text.matchAll(/^import\s+[^;]*?from\s+["']([^"']+)["']/gms))
+        expect(m[1], `${file} imports ${m[1]}`).toMatch(/^(\.\.?\/|n8n-workflow$)/);
+    }
+  });
+
+  it("throws only n8n's own errors, and no string connection types", () => {
+    // What n8n's scan for verified nodes asks: errors n8n shows with their status and item, and
+    // NodeConnectionTypes for inputs and outputs.
+    for (const file of sources().filter((f) => f.endsWith(".ts"))) {
+      const text = readFileSync(file, "utf8");
+      for (const m of text.matchAll(/\bthrow\s+new\s+(\w+)/g))
+        expect(m[1], `${file} throws ${m[1]}`).toMatch(/^Node(Api|Operation)Error$/);
+      expect(text, file).not.toMatch(/\b(inputs|outputs):\s*\[\s*["']/);
     }
   });
 });
@@ -119,12 +125,11 @@ describe("the build", () => {
     expect(codex.node).toBe("n8n-nodes-brandiz.brandiz");
   });
 
-  it("requires nothing outside itself, so n8n loads it with no dependencies", () => {
+  it("requires nothing but itself and n8n-workflow, so n8n loads it with no dependencies", () => {
     for (const file of filesIn(out).filter((f) => f.endsWith(".js"))) {
       const text = readFileSync(file, "utf8");
-      expect(text, file).not.toMatch(/require\(\s*["']n8n-workflow/);
       for (const m of text.matchAll(/require\(\s*["']([^"']+)["']\s*\)/g))
-        expect(m[1], `${file} requires ${m[1]}`).toMatch(/^\.\.?\/(?!.*n8n-types)/);
+        expect(m[1], `${file} requires ${m[1]}`).toMatch(/^(\.\.?\/|n8n-workflow$)/);
       expect(text, file).not.toMatch(/\bimport\s*\(|^import\s|^export\s/m);
       // n8n's checks for verified nodes: no environment variables, no files read or written.
       expect(text, file).not.toMatch(/process\.env|readFileSync|writeFileSync|\bfs\./);

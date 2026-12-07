@@ -3,7 +3,7 @@ import path from "node:path";
 import { fileURLToPath } from "node:url";
 import { describe, expect, it } from "vitest";
 import { BrandizApi } from "../credentials/BrandizApi.credentials";
-import type { INodeProperties, INodePropertyOptions } from "../n8n-types";
+import type { INodeProperties, INodePropertyOptions } from "n8n-workflow";
 import { Brandiz } from "../nodes/Brandiz/Brandiz.node";
 
 /**
@@ -68,6 +68,9 @@ describe.skipIf(!guard)("the claims guard", () => {
         "up to 600 characters",
         "up to 80 characters",
         "up to 160 characters",
+        // The oldest n8n whose n8n-workflow (1.83.0) has `NodeConnectionTypes`.
+        "n8n 1.85 or later",
+        "0.2.3",
         "0.2.2",
         "0.2.1",
         "0.2.0",

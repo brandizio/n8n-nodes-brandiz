@@ -11,5 +11,5 @@
     "declaration": false,
     "sourceMap": false
   },
-  "include": ["credentials", "nodes", "n8n-types.ts"]
+  "include": ["credentials", "nodes"]
 }

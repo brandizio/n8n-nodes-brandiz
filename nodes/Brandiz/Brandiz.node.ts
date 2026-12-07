@@ -1,13 +1,15 @@
+import { NodeApiError, NodeConnectionTypes, NodeOperationError } from "n8n-workflow";
 import type {
   IDataObject,
   IExecuteFunctions,
+  INode,
   INodeExecutionData,
   INodeType,
   INodeTypeDescription,
-} from "../../n8n-types";
+} from "n8n-workflow";
 import { properties } from "./description";
 import { getChannels, OPERATIONS } from "./operations";
-import { BrandizError, CREDENTIAL } from "./transport";
+import { apiCodeOf, CREDENTIAL } from "./transport";
 
 /**
  * Brandiz.io for n8n (§147.6): the business's own studio as one node, and as a tool for n8n's
@@ -18,15 +20,15 @@ export class Brandiz implements INodeType {
   description: INodeTypeDescription = {
     displayName: "Brandiz",
     name: "brandiz",
-    icon: "file:brandiz.svg",
+    icon: { light: "file:brandiz.svg", dark: "file:brandiz.svg" },
     group: ["transform"],
     version: 1,
     subtitle: '={{$parameter["operation"] + ": " + $parameter["resource"]}}',
     description:
       "Have Brandiz.io's studio make on-brand posters and reels from the business's own website, and schedule them",
     defaults: { name: "Brandiz" },
-    inputs: ["main"],
-    outputs: ["main"],
+    inputs: [NodeConnectionTypes.Main],
+    outputs: [NodeConnectionTypes.Main],
     usableAsTool: true,
     credentials: [{ name: CREDENTIAL, required: true }],
     properties,
@@ -43,28 +45,18 @@ export class Brandiz implements INodeType {
         const operation = String(this.getNodeParameter("operation", i));
         const run = OPERATIONS[`${resource}:${operation}`];
         if (!run)
-          throw new BrandizError(`'${operation}' isn't an operation for '${resource}'`, {
-            description: "Pick the resource and operation again from the lists.",
-          });
+          throw new NodeOperationError(
+            this.getNode(),
+            `'${operation}' isn't an operation for '${resource}'`,
+            { description: "Pick the resource and operation again from the lists.", itemIndex: i },
+          );
         for (const item of await run(this, i)) out.push({ ...item, pairedItem: { item: i } });
       } catch (error) {
+        const failed = onItem(this.getNode(), error, i);
         if (this.continueOnFail()) {
-          const failed = asBrandizError(error);
-          const json: IDataObject = { error: failed.message };
-          if (failed.description) json.description = failed.description;
-          if (failed.code) json.code = failed.code;
-          if (failed.httpCode) json.httpCode = failed.httpCode;
-          out.push({ json, pairedItem: { item: i } });
+          out.push({ json: failedJson(failed), pairedItem: { item: i } });
           continue;
         }
-        // n8n's own errors (a missing binary field, say) go on as they are, with the item.
-        const context = (error as { context?: unknown } | null)?.context;
-        if (!(error instanceof BrandizError) && context && typeof context === "object") {
-          (context as { itemIndex?: number }).itemIndex = i;
-          throw error;
-        }
-        const failed = asBrandizError(error);
-        failed.context.itemIndex = i;
         throw failed;
       }
     }
@@ -72,15 +64,25 @@ export class Brandiz implements INodeType {
   }
 }
 
-/** Any thrown value as a BrandizError, keeping what n8n showed for its own errors. */
-function asBrandizError(error: unknown): BrandizError {
-  if (error instanceof BrandizError) return error;
-  const message = error instanceof Error ? error.message : String(error);
-  const description =
-    error &&
-    typeof error === "object" &&
-    typeof (error as { description?: unknown }).description === "string"
-      ? (error as { description: string }).description
-      : undefined;
-  return new BrandizError(message, description ? { description } : {});
+/**
+ * What went wrong as n8n's own error, on the item it failed on. n8n's errors and the node's own
+ * (a missing binary field, a refused answer) stay as they are; anything else is wrapped.
+ */
+function onItem(node: INode, error: unknown, itemIndex: number): NodeApiError | NodeOperationError {
+  const failed =
+    error instanceof NodeApiError || error instanceof NodeOperationError
+      ? error
+      : new NodeOperationError(node, error instanceof Error ? error : String(error), { itemIndex });
+  failed.context.itemIndex = itemIndex;
+  return failed;
+}
+
+/** The item 'Continue On Fail' gives: what happened, what to do next, Brandiz.io's code, the status. */
+function failedJson(failed: NodeApiError | NodeOperationError): IDataObject {
+  const json: IDataObject = { error: failed.message };
+  if (failed.description) json.description = failed.description;
+  const code = apiCodeOf(failed);
+  if (code) json.code = code;
+  if (failed instanceof NodeApiError && failed.httpCode) json.httpCode = failed.httpCode;
+  return json;
 }

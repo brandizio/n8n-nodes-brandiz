@@ -1,6 +1,7 @@
+import { NodeApiError, NodeOperationError } from "n8n-workflow";
 import { describe, expect, it } from "vitest";
 import { Brandiz } from "../nodes/Brandiz/Brandiz.node";
-import { BrandizError, THROUGH_SERVER } from "../nodes/Brandiz/transport";
+import { THROUGH_SERVER } from "../nodes/Brandiz/transport";
 import { bodyOf, fakeContext, SECRET_KEY, type FakeOptions } from "./fake";
 
 /**
@@ -49,7 +50,7 @@ describe("reads", () => {
       returnFullResponse: true,
       ignoreHttpStatusErrors: true,
     });
-    expect(calls[0]!.options.headers?.["user-agent"]).toBe("n8n-nodes-brandiz/0.2.2");
+    expect(calls[0]!.options.headers?.["user-agent"]).toBe("n8n-nodes-brandiz/0.2.3");
     expect(out).toEqual([{ json: business, pairedItem: { item: 0 } }]);
   });
 
@@ -673,7 +674,7 @@ describe("media", () => {
       routes: { "POST /api/v1/media": { status: 201, body: { media } } },
     });
     expect(calls).toHaveLength(1);
-    const type = calls[0]!.options.headers?.["content-type"] ?? "";
+    const type = String(calls[0]!.options.headers?.["content-type"] ?? "");
     const boundary = /^multipart\/form-data; boundary=(.+)$/.exec(type)?.[1];
     expect(boundary).toBeTruthy();
     const body = calls[0]!.options.body as Buffer;
@@ -804,9 +805,10 @@ describe("media", () => {
         "PUT /put": { status: 403, body: { message: "token=SIGNED TOKEN-123" } },
       },
     }).catch((e: unknown) => e);
-    expect(error).toBeInstanceOf(BrandizError);
-    const e = error as BrandizError;
+    expect(error).toBeInstanceOf(NodeApiError);
+    const e = error as NodeApiError;
     expect(e.message).toBe("Brandiz.io's storage didn't take film.mp4 (HTTP 403)");
+    expect(e.httpCode).toBe("403");
     expect(JSON.stringify({ ...e, message: e.message })).not.toMatch(/SIGNED|TOKEN-123/);
   });
 
@@ -1021,11 +1023,11 @@ describe("what's working (§154)", () => {
         },
       },
     }).catch((e: unknown) => e);
-    expect(closed).toBeInstanceOf(BrandizError);
+    expect(closed).toBeInstanceOf(NodeApiError);
     expect(closed).toMatchObject({
       message: "What's working isn't open for this business yet.",
-      code: "forbidden",
       httpCode: "403",
+      errorResponse: { error: { code: "forbidden" } },
     });
 
     const gone = await run({
@@ -1037,7 +1039,10 @@ describe("what's working (§154)", () => {
         },
       },
     }).catch((e: unknown) => e);
-    expect(gone).toMatchObject({ message: "That post isn't here any more.", code: "not_found" });
+    expect(gone).toMatchObject({
+      message: "That post isn't here any more.",
+      errorResponse: { error: { code: "not_found" } },
+    });
   });
 });
 
@@ -1052,14 +1057,15 @@ describe("errors", () => {
         },
       },
     }).catch((e: unknown) => e);
-    expect(error).toBeInstanceOf(BrandizError);
+    // n8n's own API error, so n8n shows the status and the item it failed on.
+    expect(error).toBeInstanceOf(NodeApiError);
     expect(error).toMatchObject({
       message: "This month's posts are used up.",
       httpCode: "402",
-      code: "limit",
+      errorResponse: { error: { code: "limit", message: "This month's posts are used up." } },
       context: { itemIndex: 0 },
     });
-    expect((error as BrandizError).description).toContain("package is used up");
+    expect((error as NodeApiError).description).toContain("package is used up");
   });
 
   it("reads an error even from a file download, and tells when to retry", async () => {
@@ -1078,8 +1084,11 @@ describe("errors", () => {
         },
       },
     }).catch((e: unknown) => e);
-    expect(error).toMatchObject({ message: "Too many requests.", code: "rate_limited" });
-    expect((error as BrandizError).description).toContain("Wait 17 seconds");
+    expect(error).toMatchObject({
+      message: "Too many requests.",
+      errorResponse: { error: { code: "rate_limited" } },
+    });
+    expect((error as NodeApiError).description).toContain("Wait 17 seconds");
   });
 
   it("goes on with the next items when 'Continue On Fail' is on", async () => {
@@ -1130,6 +1139,70 @@ describe("errors", () => {
         routes: { "GET /api/v1/posts/p": { body: "<html>" } },
       }),
     ).rejects.toThrow("Brandiz.io answered with something this node didn't expect");
+  });
+
+  it("throws n8n's operation error for what the node was given, on its item", async () => {
+    const error = await run({
+      params: [
+        { resource: "business", operation: "get" },
+        { resource: "post", operation: "create", kind: "story" },
+      ],
+    }).catch((e: unknown) => e);
+    expect(error).toBeInstanceOf(NodeOperationError);
+    expect(error).toMatchObject({
+      message: "'Kind' must be poster, carousel or reel, not 'story'",
+      description: "Pick a kind from the list.",
+      context: { itemIndex: 1 },
+    });
+  });
+
+  it("keeps n8n's own errors as they are, and wraps anything else", async () => {
+    // n8n's helper refuses a missing binary field with its own operation error.
+    const missing = await run({
+      params: { resource: "media", operation: "upload", source: "binary", binaryPropertyName: "x" },
+    }).catch((e: unknown) => e);
+    expect(missing).toBeInstanceOf(NodeOperationError);
+    expect(missing).toMatchObject({ context: { itemIndex: 0 } });
+
+    // Anything that isn't n8n's (here a parameter n8n couldn't give) as n8n's, on its item.
+    const odd = await run({ params: [{ resource: "business", operation: "get" }, {}] }).catch(
+      (e: unknown) => e,
+    );
+    expect(odd).toBeInstanceOf(NodeOperationError);
+    expect(odd).toMatchObject({
+      message: 'Could not get parameter "resource"',
+      context: { itemIndex: 1 },
+    });
+
+    // A big upload with a Base URL that can't be used stays an operation error, not an API one.
+    const base = await run({
+      params: { resource: "media", operation: "upload", source: "binary", binaryPropertyName: "f" },
+      binary: { f: { data: Buffer.alloc(THROUGH_SERVER + 1), mimeType: "video/mp4" } },
+      credentials: { baseUrl: "ftp://brandiz.io" },
+    }).catch((e: unknown) => e);
+    expect(base).toBeInstanceOf(NodeOperationError);
+    expect(base).toMatchObject({
+      message: "The 'Base URL' in the Brandiz credential must start with https://",
+    });
+  });
+
+  it("never keeps the failed request itself, which can hold its headers", async () => {
+    const failed = Object.assign(new Error("getaddrinfo ENOTFOUND www.brandiz.io"), {
+      config: { headers: { authorization: `Bearer ${SECRET_KEY}` } },
+    });
+    const error = await run({
+      params: { resource: "business", operation: "get" },
+      networkError: failed,
+    }).catch((e: unknown) => e);
+    expect(error).toBeInstanceOf(NodeApiError);
+    const e = error as NodeApiError;
+    expect(e.message).toBe("Couldn't reach Brandiz.io at www.brandiz.io");
+    expect(e.description).toContain("getaddrinfo ENOTFOUND");
+    expect(e.cause).toBeUndefined();
+    // As it is, and as n8n keeps it in the execution (its own toJSON).
+    const seen = JSON.stringify({ ...e }) + JSON.stringify(e);
+    expect(seen).not.toContain(SECRET_KEY);
+    expect(seen).not.toMatch(/authorization/i);
   });
 
   it("refuses an operation it doesn't know", async () => {

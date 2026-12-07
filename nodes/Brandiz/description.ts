@@ -1,4 +1,4 @@
-import type { INodeProperties, INodePropertyOptions } from "../../n8n-types";
+import type { INodeProperties, INodePropertyOptions } from "n8n-workflow";
 
 /*
  * The node's parameters (§147.6). The lists below follow Brandiz.io's own (recipes from
@@ -275,7 +275,8 @@ const operations: INodeProperties[] = [
         name: "Create Own Post",
         value: "createOwn",
         action: "Create own post",
-        description: `Post the business's own pictures or video with a caption. ${APPROVE}`,
+        description:
+          "Post the business's own pictures or video with a caption. It waits for the owner's Approve in Brandiz.io, unless the API key was made with 'Let it schedule and post for me'.",
       },
       {
         name: "Disapprove",
@@ -315,7 +316,8 @@ const operations: INodeProperties[] = [
         name: "Schedule",
         value: "schedule",
         action: "Schedule post",
-        description: `Pick a post's channels and time. ${APPROVE}`,
+        description:
+          "Pick a post's channels and time. It waits for the owner's Approve in Brandiz.io, unless the API key was made with 'Let it schedule and post for me'.",
       },
       {
         name: "Stop",

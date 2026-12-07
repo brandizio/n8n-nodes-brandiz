@@ -4,7 +4,7 @@ import type {
   ICredentialTestRequest,
   ICredentialType,
   INodeProperties,
-} from "../n8n-types";
+} from "n8n-workflow";
 
 /**
  * A Brandiz.io API key (§147). n8n adds it as the Bearer on every request; the node's own code
@@ -17,7 +17,10 @@ export class BrandizApi implements ICredentialType {
 
   documentationUrl = "https://www.brandiz.io/agents/n8n";
 
-  icon: Icon = "file:../nodes/Brandiz/brandiz.svg";
+  icon: Icon = {
+    light: "file:../nodes/Brandiz/brandiz.svg",
+    dark: "file:../nodes/Brandiz/brandiz.svg",
+  };
 
   properties: INodeProperties[] = [
     {

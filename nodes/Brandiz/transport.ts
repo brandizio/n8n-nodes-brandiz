@@ -1,38 +1,28 @@
+import { NodeApiError, NodeOperationError } from "n8n-workflow";
 import type {
   IDataObject,
   IExecuteFunctions,
   IHttpRequestMethods,
   IHttpRequestOptions,
   ILoadOptionsFunctions,
-  IN8nHttpFullResponse,
-} from "../../n8n-types";
+  INode,
+} from "n8n-workflow";
 
 /** The credential this node signs in with. */
 export const CREDENTIAL = "brandizApi";
 /** Sent as the user agent, so Brandiz.io can tell n8n's calls apart. Kept equal to package.json. */
-export const VERSION = "0.2.2";
+export const VERSION = "0.2.3";
 const USER_AGENT = `n8n-nodes-brandiz/${VERSION}`;
 /** Files up to this size go through Brandiz.io's server; bigger ones straight to storage. */
 export const THROUGH_SERVER = 4 * 1024 * 1024;
 
-/**
- * What went wrong, as n8n shows it: the message says what happened, `description` how to get
- * unstuck. n8n keeps both (and `httpCode`) when the node throws it. Never carries a header.
+/*
+ * What went wrong, as n8n shows it: n8n's own errors, the message saying what happened and the
+ * description how to get unstuck. A problem with what the node was given is a NodeOperationError;
+ * Brandiz.io's answer, or the way to it, a NodeApiError with the HTTP status and, as its answer,
+ * the API's code and message. Each is made from our own words and the API's, so none ever carries
+ * a header, the key or a signed link.
  */
-export class BrandizError extends Error {
-  description: string | undefined;
-  httpCode: string | undefined;
-  code: string | undefined;
-  context: { itemIndex?: number } = {};
-
-  constructor(message: string, o: { description?: string; httpCode?: number; code?: string } = {}) {
-    super(message);
-    this.name = "BrandizError";
-    this.description = o.description;
-    this.httpCode = o.httpCode === undefined ? undefined : String(o.httpCode);
-    this.code = o.code;
-  }
-}
 
 /** How to get unstuck after each of the API's answers (§147.5). */
 function nextStep(code: string | undefined, status: number, retryAfter: string | null): string {
@@ -61,20 +51,24 @@ function nextStep(code: string | undefined, status: number, retryAfter: string |
 }
 
 /** The Base URL from the credential, without a trailing slash or `/api/v1`. */
-export function baseOf(raw: unknown): string {
+export function baseOf(node: INode, raw: unknown): string {
   const text = typeof raw === "string" && raw.trim() ? raw.trim() : "https://www.brandiz.io";
   let url: URL;
   try {
     url = new URL(text);
   } catch {
-    throw new BrandizError("The 'Base URL' in the Brandiz credential isn't a web address", {
-      description: "Set it to https://www.brandiz.io in the Brandiz credential.",
-    });
+    throw new NodeOperationError(
+      node,
+      "The 'Base URL' in the Brandiz credential isn't a web address",
+      { description: "Set it to https://www.brandiz.io in the Brandiz credential." },
+    );
   }
   if (url.protocol !== "https:" && url.protocol !== "http:")
-    throw new BrandizError("The 'Base URL' in the Brandiz credential must start with https://", {
-      description: "Set it to https://www.brandiz.io in the Brandiz credential.",
-    });
+    throw new NodeOperationError(
+      node,
+      "The 'Base URL' in the Brandiz credential must start with https://",
+      { description: "Set it to https://www.brandiz.io in the Brandiz credential." },
+    );
   return `${url.origin}${url.pathname}`.replace(/\/+$/, "").replace(/\/api\/v1$/, "");
 }
 
@@ -109,7 +103,16 @@ function jsonOf(v: unknown): unknown {
   return v;
 }
 
-function apiError(status: number, body: unknown, headers: Record<string, unknown>): BrandizError {
+/**
+ * An answer that isn't a success, as n8n's API error: the API's message, what to do next, the
+ * HTTP status, and the API's code and message kept as the error's answer (nothing else from it).
+ */
+function apiError(
+  node: INode,
+  status: number,
+  body: unknown,
+  headers: Record<string, unknown>,
+): NodeApiError {
   const parsed = jsonOf(body) as { error?: { code?: unknown; message?: unknown } } | null;
   const err = parsed && typeof parsed === "object" ? parsed.error : undefined;
   const code = typeof err?.code === "string" ? err.code : undefined;
@@ -117,11 +120,21 @@ function apiError(status: number, body: unknown, headers: Record<string, unknown
     typeof err?.message === "string" && err.message.trim()
       ? err.message.trim()
       : `Brandiz.io answered with HTTP ${status}`;
-  return new BrandizError(message, {
-    description: nextStep(code, status, headerOf(headers, "retry-after")),
-    httpCode: status,
-    ...(code ? { code } : {}),
-  });
+  return new NodeApiError(
+    node,
+    { error: code ? { code, message } : { message } },
+    {
+      message,
+      description: nextStep(code, status, headerOf(headers, "retry-after")),
+      httpCode: String(status),
+    },
+  );
+}
+
+/** Brandiz.io's code for what went wrong (`limit`, `not_found`…), from an error's answer. */
+export function apiCodeOf(error: NodeApiError | NodeOperationError): string | undefined {
+  const answer = error.errorResponse as { error?: { code?: unknown } } | undefined;
+  return typeof answer?.error?.code === "string" ? answer.error.code : undefined;
 }
 
 /** Who can call: the node while it runs, or the node filling a list in the editor. */
@@ -145,7 +158,7 @@ export type ApiAnswer = { body: unknown; headers: Record<string, unknown> };
 /** One call to the Brandiz.io API, signed by n8n with the credential's key. */
 export async function brandizApi(ctx: Caller, req: ApiRequest): Promise<ApiAnswer> {
   const credentials = await ctx.getCredentials<{ baseUrl?: unknown }>(CREDENTIAL);
-  const base = baseOf(credentials.baseUrl);
+  const base = baseOf(ctx.getNode(), credentials.baseUrl);
   const headers: Record<string, string> = {
     accept: req.file ? "*/*" : "application/json",
     "user-agent": USER_AGENT,
@@ -172,27 +185,31 @@ export async function brandizApi(ctx: Caller, req: ApiRequest): Promise<ApiAnswe
   try {
     answer = await ctx.helpers.httpRequestWithAuthentication.call(ctx, CREDENTIAL, options);
   } catch (error) {
-    if (error instanceof BrandizError) throw error;
+    // Only the failure's own message: the request helper's error can hold the request's headers.
     const why = error instanceof Error ? error.message : String(error);
-    throw new BrandizError(`Couldn't reach Brandiz.io at ${new URL(base).host}`, {
-      description: `Check the 'Base URL' in the Brandiz credential and that n8n can reach the internet (${why}).`,
-    });
+    throw new NodeApiError(
+      ctx.getNode(),
+      { message: why },
+      {
+        message: `Couldn't reach Brandiz.io at ${new URL(base).host}`,
+        description: `Check the 'Base URL' in the Brandiz credential and that n8n can reach the internet (${why}).`,
+      },
+    );
   }
   const full = fullResponse(answer);
   if (full.statusCode < 200 || full.statusCode >= 300)
-    throw apiError(full.statusCode, full.body, full.headers);
+    throw apiError(ctx.getNode(), full.statusCode, full.body, full.headers);
   return { body: req.file ? full.body : jsonOf(full.body), headers: full.headers };
 }
 
+/** What `httpRequest` answers with `returnFullResponse: true`. */
+type FullResponse = { body: unknown; headers: Record<string, unknown>; statusCode: number };
+
 /** The helper's answer as a full response (some n8n versions give the body alone). */
-export function fullResponse(answer: unknown): IN8nHttpFullResponse {
-  const a = answer as Partial<IN8nHttpFullResponse> | null;
+export function fullResponse(answer: unknown): FullResponse {
+  const a = answer as Partial<FullResponse> | null;
   if (a && typeof a === "object" && typeof a.statusCode === "number")
-    return {
-      body: a.body,
-      headers: (a.headers ?? {}) as Record<string, unknown>,
-      statusCode: a.statusCode,
-    };
+    return { body: a.body, headers: a.headers ?? {}, statusCode: a.statusCode };
   return { body: answer, headers: {}, statusCode: 200 };
 }
 
@@ -200,12 +217,17 @@ export function fullResponse(answer: unknown): IN8nHttpFullResponse {
 export const answerHeader = headerOf;
 
 /** The API's JSON answer as an object, or a clear message when it isn't one. */
-export function objectOf(body: unknown): IDataObject {
+export function objectOf(node: INode, body: unknown): IDataObject {
   if (body && typeof body === "object" && !Array.isArray(body) && !isBytes(body))
     return body as IDataObject;
-  throw new BrandizError("Brandiz.io answered with something this node didn't expect", {
-    description: "Check that the 'Base URL' in the Brandiz credential is https://www.brandiz.io.",
-  });
+  throw new NodeApiError(
+    node,
+    {},
+    {
+      message: "Brandiz.io answered with something this node didn't expect",
+      description: "Check that the 'Base URL' in the Brandiz credential is https://www.brandiz.io.",
+    },
+  );
 }
 
 // ── Files ──────────────────────────────────────────────────────────────────────────────────
@@ -310,9 +332,9 @@ const validZone = (timeZone: string): boolean => {
  * A time as an ISO string in UTC. n8n's date picker gives the wall time with no zone, which is
  * read in the workflow's time zone; a time with a zone (or a Date, or Luxon's DateTime) keeps it.
  */
-export function isoTime(value: unknown, timeZone: string, field = "Time"): string {
+export function isoTime(node: INode, value: unknown, timeZone: string, field = "Time"): string {
   const bad = () =>
-    new BrandizError(`'${field}' isn't a date and time`, {
+    new NodeOperationError(node, `'${field}' isn't a date and time`, {
       description: "Pick a date and time, or use an ISO time such as 2026-12-01T18:00:00+05:00.",
     });
   if (value instanceof Date) {
@@ -347,9 +369,9 @@ export function isoTime(value: unknown, timeZone: string, field = "Time"): strin
  * day; a time with a zone (or a Date, or Luxon's DateTime) is the day it falls on in the
  * workflow's time zone.
  */
-export function isoDay(value: unknown, timeZone: string, field = "Day"): string {
+export function isoDay(node: INode, value: unknown, timeZone: string, field = "Day"): string {
   const bad = () =>
-    new BrandizError(`'${field}' isn't a date`, {
+    new NodeOperationError(node, `'${field}' isn't a date`, {
       description: "Pick a day, or give one such as 2026-12-12.",
     });
   const text = typeof value === "string" ? value.trim() : "";
@@ -361,7 +383,7 @@ export function isoDay(value: unknown, timeZone: string, field = "Day"): string 
   }
   let at: string;
   try {
-    at = isoTime(value, timeZone, field);
+    at = isoTime(node, value, timeZone, field);
   } catch {
     throw bad();
   }

@@ -1,13 +1,14 @@
+import { NodeApiError, NodeOperationError } from "n8n-workflow";
 import type {
   IDataObject,
   IExecuteFunctions,
   ILoadOptionsFunctions,
   INodeExecutionData,
   INodePropertyOptions,
-} from "../../n8n-types";
+  JsonObject,
+} from "n8n-workflow";
 import {
   answerHeader,
-  BrandizError,
   brandizApi,
   bytesOf,
   dispositionName,
@@ -23,6 +24,9 @@ import {
 /** One operation for one input item: the items it outputs (the node adds the pairing). */
 type Run = (ctx: IExecuteFunctions, i: number) => Promise<INodeExecutionData[]>;
 
+/** The node while it runs, as the item builders need it: for its errors. */
+type HasNode = Pick<IExecuteFunctions, "getNode">;
+
 const textParam = (ctx: IExecuteFunctions, name: string, i: number): string => {
   const v = ctx.getNodeParameter(name, i, "");
   return typeof v === "string" ? v.trim() : v === undefined || v === null ? "" : String(v).trim();
@@ -30,7 +34,11 @@ const textParam = (ctx: IExecuteFunctions, name: string, i: number): string => {
 
 const needText = (ctx: IExecuteFunctions, name: string, label: string, i: number): string => {
   const v = textParam(ctx, name, i);
-  if (!v) throw new BrandizError(`'${label}' is empty`, { description: `Fill in '${label}'.` });
+  if (!v)
+    throw new NodeOperationError(ctx.getNode(), `'${label}' is empty`, {
+      description: `Fill in '${label}'.`,
+      itemIndex: i,
+    });
   return v;
 };
 
@@ -49,8 +57,9 @@ function slidesParam(ctx: IExecuteFunctions, i: number): unknown[] {
     try {
       v = JSON.parse(v);
     } catch {
-      throw new BrandizError("'Slides' isn't a list of slides", {
+      throw new NodeOperationError(ctx.getNode(), "'Slides' isn't a list of slides", {
         description: 'Add slides in the editor, or give a JSON list such as [{"headline": "…"}].',
+        itemIndex: i,
       });
     }
   }
@@ -77,8 +86,9 @@ async function decision(ctx: IExecuteFunctions, i: number): Promise<IDataObject>
   const o = objectParam(ctx, "decisionOptions", i);
   let version = Number(o.version);
   if (!Number.isInteger(version) || version < 1) {
-    const got = objectOf((await brandizApi(ctx, { method: "GET", path: postPath(ctx, i) })).body);
-    version = Number(objectOf(got.post).version);
+    const answer = await brandizApi(ctx, { method: "GET", path: postPath(ctx, i) });
+    const got = objectOf(ctx.getNode(), answer.body);
+    version = Number(objectOf(ctx.getNode(), got.post).version);
   }
   const body: IDataObject = { version };
   const by = String(o.by ?? "").trim();
@@ -87,9 +97,9 @@ async function decision(ctx: IExecuteFunctions, i: number): Promise<IDataObject>
 }
 
 /** A post answer as one item: the post's own fields first, then what came with it. */
-function postItem(body: unknown): INodeExecutionData[] {
-  const answer = objectOf(body);
-  const json: IDataObject = { ...objectOf(answer.post) };
+function postItem(ctx: HasNode, body: unknown): INodeExecutionData[] {
+  const answer = objectOf(ctx.getNode(), body);
+  const json: IDataObject = { ...objectOf(ctx.getNode(), answer.post) };
   for (const [k, v] of Object.entries(answer)) if (k !== "post") json[k] = v;
   return [{ json }];
 }
@@ -102,7 +112,9 @@ function itemsOf(list: unknown, extra: IDataObject = {}): INodeExecutionData[] {
     .map((x) => ({ json: { ...extra, ...x } }));
 }
 
-const one = (body: unknown): INodeExecutionData[] => [{ json: objectOf(body) }];
+const one = (ctx: HasNode, body: unknown): INodeExecutionData[] => [
+  { json: objectOf(ctx.getNode(), body) },
+];
 
 /**
  * `queue`, `now` or `draft` as picked, or the picked time as an ISO time (also when an
@@ -110,8 +122,10 @@ const one = (body: unknown): INodeExecutionData[] => [{ json: objectOf(body) }];
  */
 function whenOf(ctx: IExecuteFunctions, i: number): string {
   const when = textParam(ctx, "when", i) || "queue";
-  if (when === "at") return isoTime(ctx.getNodeParameter("at", i, ""), ctx.getTimezone());
-  if (/^\d{4}-\d{2}-\d{2}/.test(when)) return isoTime(when, ctx.getTimezone(), "When");
+  const at = (value: unknown, field?: string) =>
+    isoTime(ctx.getNode(), value, ctx.getTimezone(), field);
+  if (when === "at") return at(ctx.getNodeParameter("at", i, ""));
+  if (/^\d{4}-\d{2}-\d{2}/.test(when)) return at(when, "When");
   return when;
 }
 
@@ -141,22 +155,29 @@ async function directUpload(
       path: "/media/uploads",
       body: { name, bytes: data.length },
     });
-    start = objectOf(answer.body);
+    start = objectOf(ctx.getNode(), answer.body);
   } catch (error) {
     if (
-      error instanceof BrandizError &&
+      error instanceof NodeApiError &&
       error.httpCode === "400" &&
       /direct uploads/i.test(error.message)
     )
       return null;
-    throw error;
+    // Both give back an error that already is one as it is.
+    if (error instanceof NodeOperationError) throw new NodeOperationError(ctx.getNode(), error);
+    throw new NodeApiError(ctx.getNode(), error as JsonObject);
   }
   const id = start.id;
   const url = start.upload_url;
   if (typeof id !== "string" || typeof url !== "string" || !/^https?:\/\//i.test(url))
-    throw new BrandizError("Brandiz.io didn't give a link to upload the file to", {
-      description: "Try again in a minute.",
-    });
+    throw new NodeApiError(
+      ctx.getNode(),
+      {},
+      {
+        message: "Brandiz.io didn't give a link to upload the file to",
+        description: "Try again in a minute.",
+      },
+    );
   const headers: Record<string, string> = {};
   const given = start.headers;
   if (given && typeof given === "object" && !Array.isArray(given))
@@ -176,22 +197,33 @@ async function directUpload(
     });
     status = fullResponse(answer).statusCode;
   } catch {
-    throw new BrandizError(`Couldn't upload ${name} to Brandiz.io's storage`, {
-      description: "Check that n8n can reach the internet, then try again.",
-    });
+    // Not the failure itself: it can hold the signed link and its headers.
+    throw new NodeApiError(
+      ctx.getNode(),
+      {},
+      {
+        message: `Couldn't upload ${name} to Brandiz.io's storage`,
+        description: "Check that n8n can reach the internet, then try again.",
+      },
+    );
   }
   if (status < 200 || status >= 300)
-    throw new BrandizError(`Brandiz.io's storage didn't take ${name} (HTTP ${status})`, {
-      description:
-        "Try again. If it keeps happening, send a public link to the file with 'Source' set to 'URL'.",
-      httpCode: status,
-    });
+    throw new NodeApiError(
+      ctx.getNode(),
+      {},
+      {
+        message: `Brandiz.io's storage didn't take ${name} (HTTP ${status})`,
+        description:
+          "Try again. If it keeps happening, send a public link to the file with 'Source' set to 'URL'.",
+        httpCode: String(status),
+      },
+    );
   const done = await brandizApi(ctx, {
     method: "POST",
     path: "/media/uploads/finish",
     body: { id },
   });
-  return objectOf(objectOf(done.body).media);
+  return objectOf(ctx.getNode(), objectOf(ctx.getNode(), done.body).media);
 }
 
 /** Upload one of the input item's files: through the server up to 4 MB, else straight to storage. */
@@ -210,16 +242,17 @@ async function uploadBinary(
   }
   const form = multipartFile("file", name, mimeType, data);
   const answer = await brandizApi(ctx, { method: "POST", path: "/media", raw: form });
-  return objectOf(objectOf(answer.body).media);
+  return objectOf(ctx.getNode(), objectOf(ctx.getNode(), answer.body).media);
 }
 
 /** The media ID in a post's media `url` (or the ID itself). Only the ID is used. */
-function mediaIdOf(raw: string): string {
+function mediaIdOf(ctx: HasNode, raw: string, i: number): string {
   if (!/^https?:\/\//i.test(raw)) return raw;
   const id = new URL(raw).searchParams.get("id");
   if (!id)
-    throw new BrandizError("'Media ID' is a link without an ID in it", {
+    throw new NodeOperationError(ctx.getNode(), "'Media ID' is a link without an ID in it", {
       description: "Use the 'id' (or the 'url') from a post's 'media' list.",
+      itemIndex: i,
     });
   return id;
 }
@@ -243,30 +276,34 @@ const post: Record<string, Run> = {
     const photos = listOf(String(extra.photoIds ?? ""));
     if (photos.length) body.photos = photos;
     if (extra.day !== undefined && String(extra.day).trim())
-      body.day = isoDay(extra.day, ctx.getTimezone());
+      body.day = isoDay(ctx.getNode(), extra.day, ctx.getTimezone());
     const answer = await brandizApi(ctx, { method: "POST", path: "/posts/ask", body });
-    return postItem(answer.body);
+    return postItem(ctx, answer.body);
   },
 
   async create(ctx, i) {
     const kind = textParam(ctx, "kind", i) || "poster";
     if (!["poster", "carousel", "reel"].includes(kind))
-      throw new BrandizError(`'Kind' must be poster, carousel or reel, not '${kind}'`, {
-        description: "Pick a kind from the list.",
-      });
+      throw new NodeOperationError(
+        ctx.getNode(),
+        `'Kind' must be poster, carousel or reel, not '${kind}'`,
+        { description: "Pick a kind from the list.", itemIndex: i },
+      );
     const slides = slidesParam(ctx, i).map((s, n) => {
       const slide = (s ?? {}) as IDataObject;
       const headline = String(slide.headline ?? "").trim();
       const body = String(slide.body ?? "").trim();
       if (!headline)
-        throw new BrandizError(`Slide ${n + 1} has no 'Headline'`, {
+        throw new NodeOperationError(ctx.getNode(), `Slide ${n + 1} has no 'Headline'`, {
           description: "Give every slide under 'Slides' a 'Headline'.",
+          itemIndex: i,
         });
       return body ? { headline, body } : { headline };
     });
     if (!slides.length)
-      throw new BrandizError("'Slides' is empty", {
+      throw new NodeOperationError(ctx.getNode(), "'Slides' is empty", {
         description: "Add at least one slide with a 'Headline' under 'Slides'.",
+        itemIndex: i,
       });
     const body: IDataObject = {
       kind,
@@ -288,7 +325,7 @@ const post: Record<string, Run> = {
       body.reel = reel;
     }
     const answer = await brandizApi(ctx, { method: "POST", path: "/posts", body });
-    return postItem(answer.body);
+    return postItem(ctx, answer.body);
   },
 
   async createOwn(ctx, i) {
@@ -302,15 +339,21 @@ const post: Record<string, Run> = {
       for (const field of fields) {
         const uploaded = await uploadBinary(ctx, i, field);
         if (typeof uploaded.id !== "string")
-          throw new BrandizError(`Brandiz.io didn't give an ID for the file in '${field}'`, {
-            description: "Try again in a minute.",
-          });
+          throw new NodeApiError(
+            ctx.getNode(),
+            {},
+            {
+              message: `Brandiz.io didn't give an ID for the file in '${field}'`,
+              description: "Try again in a minute.",
+            },
+          );
         media.push(uploaded.id);
       }
     }
     if (!media.length)
-      throw new BrandizError("There's no picture or video to post", {
+      throw new NodeOperationError(ctx.getNode(), "There's no picture or video to post", {
         description: "Give one video, or 1 to 10 pictures.",
+        itemIndex: i,
       });
     const body: IDataObject = { caption, media, when: whenOf(ctx, i) };
     const channels = channelsOf(ctx, i);
@@ -321,11 +364,11 @@ const post: Record<string, Run> = {
     const title = String(extra.title ?? "").trim();
     if (title) body.title = title;
     const answer = await brandizApi(ctx, { method: "POST", path: "/posts/own", body });
-    return postItem(answer.body);
+    return postItem(ctx, answer.body);
   },
 
   async get(ctx, i) {
-    return postItem((await brandizApi(ctx, { method: "GET", path: postPath(ctx, i) })).body);
+    return postItem(ctx, (await brandizApi(ctx, { method: "GET", path: postPath(ctx, i) })).body);
   },
 
   async getMany(ctx, i) {
@@ -336,17 +379,17 @@ const post: Record<string, Run> = {
     const state = objectParam(ctx, "filters", i).state;
     if (typeof state === "string" && state) qs.state = state;
     const answer = await brandizApi(ctx, { method: "GET", path: "/posts", qs });
-    return itemsOf(objectOf(answer.body).posts);
+    return itemsOf(objectOf(ctx.getNode(), answer.body).posts);
   },
 
   async getStatus(ctx, i) {
     const path = postPath(ctx, i, "/status");
-    return postItem((await brandizApi(ctx, { method: "GET", path })).body);
+    return postItem(ctx, (await brandizApi(ctx, { method: "GET", path })).body);
   },
 
   async makePoster(ctx, i) {
     const path = postPath(ctx, i, "/poster");
-    return postItem((await brandizApi(ctx, { method: "POST", path, body: {} })).body);
+    return postItem(ctx, (await brandizApi(ctx, { method: "POST", path, body: {} })).body);
   },
 
   async makeReel(ctx, i) {
@@ -355,7 +398,7 @@ const post: Record<string, Run> = {
     for (const k of ["look", "length", "voice", "music", "captions"])
       if (typeof o[k] === "string" && o[k]) body[k] = o[k];
     const path = postPath(ctx, i, "/reel");
-    return postItem((await brandizApi(ctx, { method: "POST", path, body })).body);
+    return postItem(ctx, (await brandizApi(ctx, { method: "POST", path, body })).body);
   },
 
   async schedule(ctx, i) {
@@ -363,25 +406,25 @@ const post: Record<string, Run> = {
     const body: IDataObject = { when: whenOf(ctx, i) };
     const channels = channelsOf(ctx, i);
     if (channels.length) body.channels = channels;
-    return postItem((await brandizApi(ctx, { method: "POST", path, body })).body);
+    return postItem(ctx, (await brandizApi(ctx, { method: "POST", path, body })).body);
   },
 
   async stop(ctx, i) {
     const path = postPath(ctx, i, "/stop");
-    return postItem((await brandizApi(ctx, { method: "POST", path, body: {} })).body);
+    return postItem(ctx, (await brandizApi(ctx, { method: "POST", path, body: {} })).body);
   },
 
   async approve(ctx, i) {
     const path = postPath(ctx, i, "/approve");
     const body = await decision(ctx, i);
-    return postItem((await brandizApi(ctx, { method: "POST", path, body })).body);
+    return postItem(ctx, (await brandizApi(ctx, { method: "POST", path, body })).body);
   },
 
   async askForChanges(ctx, i) {
     const path = postPath(ctx, i, "/changes");
     const note = needText(ctx, "note", "Note", i);
     const body = { ...(await decision(ctx, i)), note };
-    return postItem((await brandizApi(ctx, { method: "POST", path, body })).body);
+    return postItem(ctx, (await brandizApi(ctx, { method: "POST", path, body })).body);
   },
 
   async disapprove(ctx, i) {
@@ -389,7 +432,7 @@ const post: Record<string, Run> = {
     const body = await decision(ctx, i);
     const reason = String(objectParam(ctx, "decisionOptions", i).reason ?? "").trim();
     if (reason) body.reason = reason;
-    return postItem((await brandizApi(ctx, { method: "POST", path, body })).body);
+    return postItem(ctx, (await brandizApi(ctx, { method: "POST", path, body })).body);
   },
 
   async update(ctx, i) {
@@ -401,10 +444,11 @@ const post: Record<string, Run> = {
       if (v) body[k] = v;
     }
     if (!Object.keys(body).length)
-      throw new BrandizError("There's nothing to change", {
+      throw new NodeOperationError(ctx.getNode(), "There's nothing to change", {
         description: "Add 'Caption' or 'Title' under 'Update Fields'.",
+        itemIndex: i,
       });
-    return postItem((await brandizApi(ctx, { method: "PATCH", path, body })).body);
+    return postItem(ctx, (await brandizApi(ctx, { method: "PATCH", path, body })).body);
   },
 };
 
@@ -413,18 +457,19 @@ const media: Record<string, Run> = {
     if (textParam(ctx, "source", i) === "url") {
       const url = needText(ctx, "url", "File URL", i);
       if (!/^https?:\/\//i.test(url))
-        throw new BrandizError("'File URL' must start with https://", {
+        throw new NodeOperationError(ctx.getNode(), "'File URL' must start with https://", {
           description: "Give a public link to the picture or video.",
+          itemIndex: i,
         });
       const answer = await brandizApi(ctx, { method: "POST", path: "/media", body: { url } });
-      return [{ json: objectOf(objectOf(answer.body).media) }];
+      return [{ json: objectOf(ctx.getNode(), objectOf(ctx.getNode(), answer.body).media) }];
     }
     const field = needText(ctx, "binaryPropertyName", "Input Binary Field", i);
     return [{ json: await uploadBinary(ctx, i, field) }];
   },
 
   async download(ctx, i) {
-    const id = mediaIdOf(needText(ctx, "mediaId", "Media ID", i));
+    const id = mediaIdOf(ctx, needText(ctx, "mediaId", "Media ID", i), i);
     const answer = await brandizApi(ctx, {
       method: "GET",
       path: "/media/file",
@@ -447,7 +492,10 @@ const media: Record<string, Run> = {
 const working: Record<string, Run> = {
   /** One item a post, each with the niche and how many more a package opens. */
   async getMany(ctx) {
-    const answer = objectOf((await brandizApi(ctx, { method: "GET", path: "/working" })).body);
+    const answer = objectOf(
+      ctx.getNode(),
+      (await brandizApi(ctx, { method: "GET", path: "/working" })).body,
+    );
     const extra: IDataObject = {};
     if (typeof answer.niche === "string") extra.niche = answer.niche;
     if (typeof answer.more_with_a_package === "number")
@@ -459,14 +507,14 @@ const working: Record<string, Run> = {
   async makeOurVersion(ctx, i) {
     const id = needText(ctx, "workingPostId", "Working Post ID", i);
     const path = `/working/${encodeURIComponent(id)}/version`;
-    return one((await brandizApi(ctx, { method: "POST", path, body: {} })).body);
+    return one(ctx, (await brandizApi(ctx, { method: "POST", path, body: {} })).body);
   },
 };
 
 const get =
   (path: string): Run =>
   async (ctx) =>
-    one((await brandizApi(ctx, { method: "GET", path })).body);
+    one(ctx, (await brandizApi(ctx, { method: "GET", path })).body);
 
 /**
  * Every setting the team follows (§178): read, or changed with a JSON object of only the parts to
@@ -476,6 +524,7 @@ const settings: Record<string, Run> = {
   async get(ctx, i) {
     const guide = ctx.getNodeParameter("guide", i, false) === true;
     return one(
+      ctx,
       (
         await brandizApi(ctx, {
           method: "GET",
@@ -492,17 +541,20 @@ const settings: Record<string, Run> = {
       try {
         body = JSON.parse(raw || "{}");
       } catch {
-        throw new BrandizError("'Changes' isn't valid JSON", {
+        throw new NodeOperationError(ctx.getNode(), "'Changes' isn't valid JSON", {
           description:
             'Give the parts to change as JSON, e.g. {"look": {"notes": "More white space"}}.',
+          itemIndex: i,
         });
       }
     }
     if (!body || typeof body !== "object" || Array.isArray(body) || !Object.keys(body).length)
-      throw new BrandizError("'Changes' is empty", {
+      throw new NodeOperationError(ctx.getNode(), "'Changes' is empty", {
         description: "Give at least one part to change, as a JSON object.",
+        itemIndex: i,
       });
     return one(
+      ctx,
       (await brandizApi(ctx, { method: "PATCH", path: "/settings", body: body as IDataObject }))
         .body,
     );
@@ -521,14 +573,20 @@ export const OPERATIONS: Record<string, Run> = {
   "calendar:get": async (ctx, i) => {
     const asked = Math.floor(Number(ctx.getNodeParameter("days", i, 14)));
     const days = Math.min(60, Math.max(1, Number.isFinite(asked) ? asked : 14));
-    return one((await brandizApi(ctx, { method: "GET", path: "/calendar", qs: { days } })).body);
+    return one(
+      ctx,
+      (await brandizApi(ctx, { method: "GET", path: "/calendar", qs: { days } })).body,
+    );
   },
   "channel:getMany": async (ctx) => {
     const answer = await brandizApi(ctx, { method: "GET", path: "/channels" });
-    return itemsOf(objectOf(answer.body).channels);
+    return itemsOf(objectOf(ctx.getNode(), answer.body).channels);
   },
   "idea:getMany": async (ctx) => {
-    const answer = objectOf((await brandizApi(ctx, { method: "GET", path: "/ideas" })).body);
+    const answer = objectOf(
+      ctx.getNode(),
+      (await brandizApi(ctx, { method: "GET", path: "/ideas" })).body,
+    );
     return [
       ...itemsOf(answer.posters, { kind: "poster" }),
       ...itemsOf(answer.reels, { kind: "reel" }),
@@ -550,7 +608,7 @@ const PLATFORMS: Record<string, string> = {
 /** The connected channels, for the 'Channel Names or IDs' list in the editor. */
 export async function getChannels(this: ILoadOptionsFunctions): Promise<INodePropertyOptions[]> {
   const answer = await brandizApi(this, { method: "GET", path: "/channels" });
-  return itemsOf(objectOf(answer.body).channels).flatMap(({ json: c }) => {
+  return itemsOf(objectOf(this.getNode(), answer.body).channels).flatMap(({ json: c }) => {
     if (typeof c.id !== "string") return [];
     const platform = String(c.platform ?? "");
     const who = String(c.label || c.handle || c.id);

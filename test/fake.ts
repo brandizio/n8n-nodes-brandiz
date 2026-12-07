@@ -1,10 +1,12 @@
+import { NodeOperationError } from "n8n-workflow";
 import type {
   IBinaryData,
   IExecuteFunctions,
   IHttpRequestOptions,
   ILoadOptionsFunctions,
+  INode,
   INodeExecutionData,
-} from "../n8n-types";
+} from "n8n-workflow";
 
 /**
  * A stand-in for the `this` n8n gives a node: its parameters, input items and binary files, and
@@ -42,6 +44,16 @@ export type FakeOptions = {
 };
 
 export const SECRET_KEY = "bzapi_ThisIsTheTestKeyNeverToBeSeen0123456789abcde";
+
+/** The node in the workflow, as n8n hands it to its errors. */
+export const NODE: INode = {
+  id: "node-1",
+  name: "Brandiz",
+  type: "n8n-nodes-brandiz.brandiz",
+  typeVersion: 1,
+  position: [0, 0],
+  parameters: {},
+};
 
 export function fakeContext(o: FakeOptions) {
   const calls: Call[] = [];
@@ -90,17 +102,16 @@ export function fakeContext(o: FakeOptions) {
       : body;
   };
 
-  const node = { name: "Brandiz", type: "n8n-nodes-brandiz.brandiz", typeVersion: 1 };
+  const node = NODE;
 
   const binaryOf = (property: string): FakeFile => {
     const file = o.binary?.[property];
-    if (!file) {
-      const error = new Error(
+    // As n8n's own helper refuses it.
+    if (!file)
+      throw new NodeOperationError(
+        node,
         `This operation expects the node's input data to contain a binary file '${property}', but none was found [item 0]`,
       );
-      Object.assign(error, { context: {} });
-      throw error;
-    }
     return file;
   };
 
@@ -136,7 +147,7 @@ export function fakeContext(o: FakeOptions) {
     },
   };
 
-  const ctx: IExecuteFunctions = {
+  const ctx = {
     getInputData: (): INodeExecutionData[] => Array.from({ length: count }, () => ({ json: {} })),
     getNodeParameter(name: string, itemIndex: number, fallback?: unknown) {
       const set = sets[Math.min(itemIndex, sets.length - 1)] ?? {};
@@ -154,7 +165,7 @@ export function fakeContext(o: FakeOptions) {
     helpers,
   };
 
-  const loadOptions: ILoadOptionsFunctions = {
+  const loadOptions = {
     getCredentials: ctx.getCredentials,
     getNode: ctx.getNode,
     helpers: {
@@ -163,7 +174,12 @@ export function fakeContext(o: FakeOptions) {
     },
   };
 
-  return { ctx, loadOptions, calls };
+  // Only the part of n8n's `this` the node uses.
+  return {
+    ctx: ctx as unknown as IExecuteFunctions,
+    loadOptions: loadOptions as unknown as ILoadOptionsFunctions,
+    calls,
+  };
 }
 
 /** The JSON body a call sent. */

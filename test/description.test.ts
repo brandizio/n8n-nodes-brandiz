@@ -1,6 +1,7 @@
+import { NodeConnectionTypes } from "n8n-workflow";
 import { describe, expect, it } from "vitest";
 import { BrandizApi } from "../credentials/BrandizApi.credentials";
-import type { INodeProperties, INodePropertyCollection, INodePropertyOptions } from "../n8n-types";
+import type { INodeProperties, INodePropertyCollection, INodePropertyOptions } from "n8n-workflow";
 import { Brandiz } from "../nodes/Brandiz/Brandiz.node";
 import { OPERATIONS } from "../nodes/Brandiz/operations";
 
@@ -66,10 +67,10 @@ describe("the node", () => {
     expect(node.description).toMatchObject({
       name: "brandiz",
       displayName: "Brandiz",
-      icon: "file:brandiz.svg",
+      icon: { light: "file:brandiz.svg", dark: "file:brandiz.svg" },
       version: 1,
-      inputs: ["main"],
-      outputs: ["main"],
+      inputs: [NodeConnectionTypes.Main],
+      outputs: [NodeConnectionTypes.Main],
       usableAsTool: true,
       credentials: [{ name: "brandizApi", required: true }],
     });

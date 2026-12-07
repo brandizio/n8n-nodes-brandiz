@@ -15,7 +15,7 @@ Posts wait for the owner's **Approve** in Brandiz.io, unless the API key was mad
 
 ## Install
 
-In n8n, go to **Settings → Community nodes → Install**, type `n8n-nodes-brandiz` and install it. See n8n's guide to [installing community nodes](https://docs.n8n.io/integrations/community-nodes/installation/) for other ways.
+It needs n8n 1.85 or later. In n8n, go to **Settings → Community nodes → Install**, type `n8n-nodes-brandiz` and install it. See n8n's guide to [installing community nodes](https://docs.n8n.io/integrations/community-nodes/installation/) for other ways.
 
 ## Connect your business
 
@@ -104,6 +104,7 @@ The node shows Brandiz.io's own message and what to do next. Turn on **Continue 
 
 ## Version history
 
+- 0.2.3: errors are n8n's own (`NodeApiError` with the HTTP status, `NodeOperationError` for a parameter to fix), so n8n shows them with their item; inputs and outputs use `NodeConnectionTypes`, the icon has light and dark versions, and the node sits under Marketing & Content. Continue On Fail gives the same item as before. It needs n8n 1.85 or later, the first with `NodeConnectionTypes`.
 - 0.2.2: the node's source sits where n8n's verification looks for it (`credentials/` and `nodes/` at the root); nothing changes in n8n.
 - 0.2.1: the package names its author's email, which n8n reads for its verified community nodes.
 - 0.2.0: **Post → Ask the Team**: the team writes and designs a post about what you tell it. **Setting → Get** and **Update**: every setting the team follows.
